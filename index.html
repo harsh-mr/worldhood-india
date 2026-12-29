@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fix My City: India — Real Satellite Urban Planning Game</title>
+    <meta
+      name="description"
+      content="Play as Municipal Commissioner on real satellite maps of Bengaluru, Mumbai, Delhi NCR, and Jaipur. Draw Metro lines, upgrade Complete Streets, build Sponge Parks, and survive the Indian Monsoon."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23C8532C'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='%23FFF8F0' font-family='sans-serif' font-weight='800' font-size='24'%3EFMC%3C/text%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <main class="game-shell">
+      <!-- Real Satellite Map Canvas -->
+      <div id="map" class="map-canvas" aria-label="Interactive real satellite map of Indian cities"></div>
+      <!-- Animated Monsoon Rain / Weather FX Canvas (pointer-events: none) -->
+      <canvas id="fx-canvas" class="fx-canvas" aria-hidden="true"></canvas>
+
+      <!-- Top Civic Command Bar -->
+      <header class="top-hud">
+        <div class="brand-block">
+          <div class="brand-badge" aria-hidden="true">IN</div>
+          <div>
+            <h1>Fix My City: India</h1>
+            <span id="city-region" class="region-sub">Bengaluru · Silk Board · Indiranagar · ORR</span>
+          </div>
+        </div>
+
+        <nav class="city-switcher" id="city-switcher" aria-label="Choose Indian city"></nav>
+
+        <div class="clock-cluster">
+          <div class="budget-pill" title="Municipal Infrastructure Budget">
+            <span class="pill-lbl">Budget</span>
+            <strong id="hud-budget">₹500 Cr</strong>
+          </div>
+          <div class="calendar-pill">
+            <span id="hud-month" class="month-tag">Jan · Yr 1</span>
+            <span id="hud-season" class="season-tag">Winter</span>
+            <button id="btn-play" class="tiny-ctrl" type="button" title="Play / Pause Year Clock">▶</button>
+            <button id="btn-speed" class="tiny-ctrl" type="button" title="Toggle 1x / 2x Speed">1×</button>
+          </div>
+          <button id="btn-tilt" class="ghost-pill" type="button" title="Toggle Tilted 3D / Flat 2D Satellite View">3D Tilt</button>
+          <button id="btn-demo" class="accent-pill" type="button" title="Auto-build a sample master plan on this city">✨ Auto-Plan</button>
+        </div>
+      </header>
+
+      <!-- Live City Scorecard Strip (Right Floating Telemetry) -->
+      <aside class="telemetry-card" aria-label="Live city infrastructure metrics">
+        <div class="grade-header">
+          <div>
+            <span class="tele-eyebrow">LIVE CITY RATING</span>
+            <strong id="hud-city-name">Bengaluru</strong>
+          </div>
+          <div id="hud-grade" class="grade-badge grade-d">D</div>
+        </div>
+
+        <div class="tele-grid">
+          <div class="tele-row">
+            <span>Avg Commute</span>
+            <strong id="m-commute" class="bad">58 min</strong>
+          </div>
+          <div class="tele-row">
+            <span>Air Quality (AQI)</span>
+            <strong id="m-aqi" class="bad">146 Poor</strong>
+          </div>
+          <div class="tele-row">
+            <span>Monsoon Flood Risk</span>
+            <strong id="m-flood" class="bad">84% High</strong>
+          </div>
+          <div class="tele-row">
+            <span>Walkability</span>
+            <strong id="m-walk" class="bad">28 / 100</strong>
+          </div>
+          <div class="tele-row">
+            <span>Public Approval</span>
+            <strong id="m-approval" class="warn">36%</strong>
+          </div>
+        </div>
+
+        <div class="tele-legend">
+          <span><i class="dot dot-jam"></i> Traffic Jam</span>
+          <span><i class="dot dot-clean"></i> Complete St</span>
+          <span><i class="dot dot-flood"></i> Flood Zone</span>
+          <span><i class="dot dot-metro" id="legend-metro-dot"></i> Metro Line</span>
+        </div>
+
+        <button id="btn-reset" class="reset-btn" type="button">Reset City</button>
+      </aside>
+
+      <!-- Seasonal Crisis Alert / Live Citizen News Banner -->
+      <div id="news-banner" class="news-banner" role="status" aria-live="polite">
+        <span class="news-tag">MISSION</span>
+        <span id="news-text">Pick a tool below and click directly on the real Bengaluru satellite map to fix Silk Board, Indiranagar & Bellandur!</span>
+      </div>
+
+      <!-- Bottom Interactive Build Toolbar -->
+      <footer class="build-dock" aria-label="Infrastructure building tools">
+        <div class="tool-list" id="tool-list"></div>
+        <div class="tool-helper">
+          <p id="tool-desc" class="tool-desc"></p>
+          <div class="tool-sub-actions">
+            <button id="btn-finish-metro" class="finish-metro-btn hidden" type="button">✓ Finish Metro Line</button>
+            <button id="btn-undo" class="undo-btn" type="button" title="Undo last build">Undo</button>
+          </div>
+        </div>
+      </footer>
+
+      <!-- End-of-Year Commissioner Report Card Modal -->
+      <div id="report-modal" class="report-modal hidden" role="dialog" aria-modal="true" aria-labelledby="report-title">
+        <div class="report-card">
+          <p class="report-eyebrow">YEAR 1 MUNICIPAL AUDIT COMPLETE</p>
+          <div class="report-hero">
+            <div>
+              <h2 id="report-title">Bengaluru Transformation</h2>
+              <p id="report-verdict" class="report-verdict"></p>
+            </div>
+            <div id="report-grade" class="report-grade-big">A+</div>
+          </div>
+
+          <div id="report-compare" class="report-compare"></div>
+
+          <div class="report-actions">
+            <button id="btn-copy-score" class="primary-cta" type="button">Copy Shareable Scorecard</button>
+            <button id="btn-keep-playing" class="secondary-cta" type="button">Keep Building</button>
+            <button id="btn-next-city" class="secondary-cta" type="button">Play Next City →</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
