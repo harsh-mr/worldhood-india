@@ -1,6 +1,13 @@
 import './styles.css';
 import maplibregl from 'maplibre-gl';
 import { CITY_SCENARIOS, TOOLS, MONTHS } from './cities.js';
+import {
+  SEGMENT_TYPES,
+  getBaselineSegments,
+  getPresetsForROW,
+  evaluateStreetDesign,
+  renderCrossSectionSVG,
+} from './streetDesigner.js';
 
 // =========================================================================
 // GEOMETRY HELPERS (Haversine meters, GeoJSON circles & line interpolation)
@@ -83,6 +90,7 @@ const state = {
   metroLines: [], // array of { coords: [[lon,lat], ...] }
   activeMetroLineIdx: -1,
   upgradedCorridors: new Set(),
+  corridorDesigns: new Map(), // corridorId -> { segments, buryWires, evalStats }
   parks: [], // array of { coord: [lon,lat], radiusM }
   busHubs: [], // array of { coord: [lon,lat] }
   history: [], // undo stack
@@ -112,6 +120,7 @@ const els = {
   btnSpeed: document.getElementById('btn-speed'),
   btnTilt: document.getElementById('btn-tilt'),
   btnDemo: document.getElementById('btn-demo'),
+  btnOpenDesigner: document.getElementById('btn-open-designer'),
   btnReset: document.getElementById('btn-reset'),
   reportModal: document.getElementById('report-modal'),
   reportTitle: document.getElementById('report-title'),
@@ -122,6 +131,24 @@ const els = {
   btnKeepPlaying: document.getElementById('btn-keep-playing'),
   btnNextCity: document.getElementById('btn-next-city'),
   fxCanvas: document.getElementById('fx-canvas'),
+  // Street Cross-Section Studio dialog refs
+  sdDialog: document.getElementById('street-designer-dialog'),
+  sdTitle: document.getElementById('sd-title'),
+  sdCorridorSelect: document.getElementById('sd-corridor-select'),
+  sdModeBefore: document.getElementById('sd-mode-before'),
+  sdModeAfter: document.getElementById('sd-mode-after'),
+  sdBlueprint: document.getElementById('sd-blueprint'),
+  sdPeople: document.getElementById('sd-people'),
+  sdWidth: document.getElementById('sd-width'),
+  sdWalk: document.getElementById('sd-walk'),
+  sdDrain: document.getElementById('sd-drain'),
+  sdGrade: document.getElementById('sd-grade'),
+  sdPresets: document.getElementById('sd-presets'),
+  sdBuryWires: document.getElementById('sd-bury-wires'),
+  sdWidthHint: document.getElementById('sd-width-hint'),
+  sdSegments: document.getElementById('sd-segments'),
+  sdPalette: document.getElementById('sd-palette'),
+  sdApplyBtn: document.getElementById('sd-apply-btn'),
 };
 
 // =========================================================================
@@ -341,6 +368,8 @@ map.on('load', initGameLayers);
 // SIMULATION MATH (Transparent, Spatial, Responsive!)
 // =========================================================================
 function getCorridorCongestion(corridor) {
+  const custom = state.corridorDesigns.get(corridor.id);
+  if (custom) return custom.evalStats.congestionFactor;
   if (state.upgradedCorridors.has(corridor.id)) return 0.22;
   let sev = corridor.severity;
 
@@ -388,27 +417,44 @@ function computeCityMetrics() {
   const protectedFloods = state.city.floodZones.filter(isFloodZoneProtected).length;
   const floodRatio = protectedFloods / Math.max(1, state.city.floodZones.length);
 
+  // Aggregate custom cross-section bonuses (BRT, bioswales, footpaths)
+  let customAqiBonus = 0;
+  let customDrainBonus = 0;
+  let customWalkBonus = 0;
+  let customBrtBonus = 0;
+  for (const cId of state.upgradedCorridors) {
+    const d = state.corridorDesigns.get(cId);
+    if (d) {
+      customAqiBonus += Math.max(8, Math.round(d.evalStats.aqiReduction * 0.85));
+      customDrainBonus += Math.max(4, Math.round(d.evalStats.drainScore * 0.1));
+      customWalkBonus += Math.max(10, Math.round(d.evalStats.walkScore * 0.18));
+      customBrtBonus += d.evalStats.brtCount * 2;
+    } else {
+      customAqiBonus += 12;
+      customDrainBonus += 4;
+      customWalkBonus += 14;
+    }
+  }
+
   const isHeatwave = state.monthIdx === 4;
   const isMonsoon = state.monthIdx === 6 || state.monthIdx === 7;
   const isSmog = state.monthIdx === 10;
 
-  let commuteMin = Math.round(b.commuteMin - congGain * 42 - completedLines * 5 - state.busHubs.length * 1.8);
+  let commuteMin = Math.round(
+    b.commuteMin - congGain * 42 - completedLines * 5 - state.busHubs.length * 1.8 - customBrtBonus
+  );
   if (isMonsoon) commuteMin += Math.round((1 - floodRatio) * 14);
   commuteMin = Math.max(12, Math.min(85, commuteMin));
 
-  let aqi = Math.round(
-    b.aqi - totalStations * 9 - state.upgradedCorridors.size * 12 - state.parks.length * 14 - state.busHubs.length * 11
-  );
+  let aqi = Math.round(b.aqi - totalStations * 9 - customAqiBonus - state.parks.length * 14 - state.busHubs.length * 11);
   if (isSmog) aqi += Math.round(Math.max(0, 65 - totalStations * 10 - state.parks.length * 12));
   aqi = Math.max(28, Math.min(360, aqi));
 
-  let floodRisk = Math.round(b.floodRisk * (1 - floodRatio * 0.85) - state.upgradedCorridors.size * 4);
+  let floodRisk = Math.round(b.floodRisk * (1 - floodRatio * 0.85) - customDrainBonus);
   if (isMonsoon) floodRisk += Math.round((1 - floodRatio) * 12);
   floodRisk = Math.max(6, Math.min(98, floodRisk));
 
-  let walkability = Math.round(
-    b.walkability + state.upgradedCorridors.size * 14 + state.parks.length * 9 + totalStations * 3
-  );
+  let walkability = Math.round(b.walkability + customWalkBonus + state.parks.length * 9 + totalStations * 3);
   if (isHeatwave) walkability -= Math.max(0, 14 - state.parks.length * 5);
   walkability = Math.max(15, Math.min(98, walkability));
 
@@ -588,9 +634,9 @@ map.on('click', (e) => {
   }
 
   if (state.tool === 'street') {
-    // Find nearest road corridor within 450m
+    // Find nearest road corridor within 520m and open its interactive Cross-Section Designer!
     let bestC = null;
-    let bestD = 480;
+    let bestD = 520;
     for (const c of state.city.corridors) {
       const d = distToPolylineM(rawCoord, c.coords);
       if (d < bestD) {
@@ -599,22 +645,10 @@ map.on('click', (e) => {
       }
     }
     if (!bestC) {
-      setBanner('Click directly on any red or amber road corridor to convert it into a TenderSURE Complete Street.', 'TIP');
+      setBanner('Click on any road corridor (or press "📐 Design Street Cross-Section") to redesign its curb-to-curb layout!', 'TIP');
       return;
     }
-    if (state.upgradedCorridors.has(bestC.id)) {
-      setBanner(`${bestC.name} is already upgraded to a Complete Street!`, 'INFO');
-      return;
-    }
-    if (state.budget < toolDef.cost) {
-      setBanner(`Need ₹${toolDef.cost} Cr to upgrade ${bestC.name}. Press ▶ Play to earn monthly revenue.`, 'BUDGET', true);
-      return;
-    }
-    state.budget -= toolDef.cost;
-    state.upgradedCorridors.add(bestC.id);
-    state.history.push({ type: 'street', id: bestC.id, cost: toolDef.cost });
-    setBanner(`${bestC.name}: ${state.city.headlines.street}`, 'COMPLETE ST');
-    syncMapData();
+    openStreetDesigner(bestC);
     return;
   }
 
@@ -739,6 +773,7 @@ function loadCity(cityCfg) {
   state.metroLines = [];
   state.activeMetroLineIdx = -1;
   state.upgradedCorridors.clear();
+  state.corridorDesigns.clear();
   state.parks = [];
   state.busHubs = [];
   state.history = [];
@@ -746,6 +781,7 @@ function loadCity(cityCfg) {
   els.btnPlay.textContent = '▶';
   els.btnFinishMetro.classList.add('hidden');
   els.reportModal.classList.add('hidden');
+  if (els.sdDialog?.open) els.sdDialog.close();
 
   renderCitySwitcher();
   setBanner(cityCfg.tagline, `${cityCfg.name.toUpperCase()} MISSION`);
@@ -769,6 +805,7 @@ function autoPlanDemo() {
   // Instantly builds a gorgeous smart master plan for the current Indian city!
   state.metroLines = [];
   state.upgradedCorridors.clear();
+  state.corridorDesigns.clear();
   state.parks = [];
   state.busHubs = [];
   state.activeMetroLineIdx = -1;
@@ -785,8 +822,18 @@ function autoPlanDemo() {
       coords: state.city.hubs.slice(0, 5).map((h) => h.coord),
     });
   }
-  // Upgrade 3 major congested arteries to Complete Streets
-  state.city.corridors.slice(0, 3).forEach((c) => state.upgradedCorridors.add(c.id));
+  // Upgrade 3 major congested arteries with BRT / TenderSURE cross-sections
+  state.city.corridors.slice(0, 3).forEach((c, i) => {
+    const row = getCorridorROW(c);
+    const presets = getPresetsForROW(row);
+    const p = i === 0 ? presets.brt : presets.tendersure;
+    state.upgradedCorridors.add(c.id);
+    state.corridorDesigns.set(c.id, {
+      segments: p.segments.map((s) => ({ ...s })),
+      buryWires: true,
+      evalStats: evaluateStreetDesign(p.segments, row, true),
+    });
+  });
   // Protect all flood zones with Sponge Parks
   state.city.floodZones.forEach((fz) => state.parks.push({ coord: fz.coord, radiusM: 520 }));
   // Deploy 2 EV Feeder Bus hubs
@@ -799,6 +846,270 @@ function autoPlanDemo() {
   );
   syncMapData();
 }
+
+// =========================================================================
+// OPENSTREET3D-INSPIRED INTERACTIVE STREET CROSS-SECTION STUDIO
+// =========================================================================
+const sdState = {
+  corridor: null,
+  rowMeters: 24,
+  segments: [],
+  buryWires: true,
+  previewBefore: false,
+  activePreset: 'tendersure',
+};
+
+function getCorridorROW(corridor) {
+  if (corridor.rowMeters) return corridor.rowMeters;
+  // Realistic Indian arterial Right-of-Way widths (24m–30m)
+  return corridor.severity >= 0.91 ? 30 : 24;
+}
+
+function loadCorridorIntoDesigner(corridor) {
+  sdState.corridor = corridor;
+  sdState.rowMeters = getCorridorROW(corridor);
+  sdState.previewBefore = false;
+
+  const existing = state.corridorDesigns.get(corridor.id);
+  if (existing) {
+    sdState.segments = existing.segments.map((s) => ({ ...s }));
+    sdState.buryWires = existing.buryWires;
+    sdState.activePreset = '';
+  } else {
+    const presets = getPresetsForROW(sdState.rowMeters);
+    sdState.segments = presets.tendersure.segments.map((s) => ({ ...s }));
+    sdState.buryWires = true;
+    sdState.activePreset = 'tendersure';
+  }
+  renderStreetDesigner();
+}
+
+function openStreetDesigner(corridor) {
+  const target = corridor || state.city.corridors[0];
+  if (!target) return;
+
+  // Populate corridor picker dropdown for active city
+  els.sdCorridorSelect.innerHTML = '';
+  for (const c of state.city.corridors) {
+    const opt = document.createElement('option');
+    opt.value = c.id;
+    const upgradedMark = state.upgradedCorridors.has(c.id) ? ' ✓' : '';
+    opt.textContent = `${c.name} (${getCorridorROW(c)}m ROW)${upgradedMark}`;
+    if (c.id === target.id) opt.selected = true;
+    els.sdCorridorSelect.appendChild(opt);
+  }
+
+  loadCorridorIntoDesigner(target);
+  if (!els.sdDialog.open) {
+    els.sdDialog.showModal();
+  }
+}
+
+function renderStreetDesigner() {
+  const c = sdState.corridor;
+  if (!c) return;
+  const row = sdState.rowMeters;
+  const baselineSegs = getBaselineSegments(row);
+  const baseStats = evaluateStreetDesign(baselineSegs, row, false);
+  const activeSegs = sdState.previewBefore ? baselineSegs : sdState.segments;
+  const activeWires = sdState.previewBefore ? false : sdState.buryWires;
+  const curStats = evaluateStreetDesign(activeSegs, row, activeWires);
+  const designStats = evaluateStreetDesign(sdState.segments, row, sdState.buryWires);
+
+  els.sdTitle.textContent = c.name;
+  els.sdModeBefore.classList.toggle('active', sdState.previewBefore);
+  els.sdModeAfter.classList.toggle('active', !sdState.previewBefore);
+  els.sdBuryWires.checked = sdState.buryWires;
+  els.sdBuryWires.disabled = sdState.previewBefore;
+
+  // 1. Architectural SVG Blueprint
+  els.sdBlueprint.innerHTML = renderCrossSectionSVG(activeSegs, row, activeWires, state.city.name);
+
+  // 2. Engineering Stats Strip
+  els.sdPeople.textContent = sdState.previewBefore
+    ? `${baseStats.peoplePerHr.toLocaleString()} ppl/hr`
+    : `${baseStats.peoplePerHr.toLocaleString()} → ${curStats.peoplePerHr.toLocaleString()}`;
+  els.sdPeople.className = curStats.peoplePerHr >= baseStats.peoplePerHr * 1.4 ? 'good' : curStats.peoplePerHr >= baseStats.peoplePerHr ? 'warn' : 'bad';
+
+  els.sdWidth.textContent = `${curStats.usedM.toFixed(1)}m / ${row.toFixed(1)}m`;
+  els.sdWidth.className = curStats.overLimit ? 'bad' : Math.abs(row - curStats.usedM) <= 1.2 ? 'good' : 'warn';
+
+  els.sdWalk.textContent = `${curStats.walkScore} / 100`;
+  els.sdWalk.className = curStats.walkScore >= 72 ? 'good' : curStats.walkScore >= 48 ? 'warn' : 'bad';
+
+  els.sdDrain.textContent = `${curStats.drainScore} / 100`;
+  els.sdDrain.className = curStats.drainScore >= 68 ? 'good' : curStats.drainScore >= 42 ? 'warn' : 'bad';
+
+  els.sdGrade.textContent = curStats.grade;
+  els.sdGrade.className = curStats.grade === 'S+' || curStats.grade === 'A' ? 'good' : curStats.grade === 'B' ? 'warn' : 'bad';
+
+  const remM = +(row - designStats.usedM).toFixed(1);
+  if (designStats.overLimit) {
+    els.sdWidthHint.textContent = `Over Right-of-Way by ${Math.abs(remM).toFixed(1)}m — trim or delete a lane`;
+    els.sdWidthHint.className = 'sd-width-hint bad';
+  } else if (remM > 0.5) {
+    els.sdWidthHint.textContent = `${remM.toFixed(1)}m remaining — widen footpaths or add a cycle/tree strip`;
+    els.sdWidthHint.className = 'sd-width-hint warn';
+  } else {
+    els.sdWidthHint.textContent = `Full ${row.toFixed(1)}m Right-of-Way allocated cleanly ✓`;
+    els.sdWidthHint.className = 'sd-width-hint good';
+  }
+
+  // 3. Preset Chips
+  const presets = getPresetsForROW(row);
+  els.sdPresets.innerHTML = '';
+  for (const [key, p] of Object.entries(presets)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `sd-preset-btn ${!sdState.previewBefore && sdState.activePreset === key ? 'active' : ''}`;
+    btn.textContent = p.name;
+    btn.addEventListener('click', () => {
+      sdState.previewBefore = false;
+      sdState.activePreset = key;
+      sdState.segments = p.segments.map((s) => ({ ...s }));
+      sdState.buryWires = p.buryWires;
+      renderStreetDesigner();
+    });
+    els.sdPresets.appendChild(btn);
+  }
+
+  // 4. Editable Segment Cards
+  els.sdSegments.innerHTML = '';
+  sdState.segments.forEach((seg, idx) => {
+    const def = SEGMENT_TYPES[seg.type];
+    const card = document.createElement('div');
+    card.className = 'sd-seg-card';
+    card.style.setProperty('--seg-color', def.color);
+    card.innerHTML = `
+      <div class="sd-seg-top">
+        <span>${def.icon} ${def.short}</span>
+        <button type="button" class="sd-seg-del" title="Remove lane" aria-label="Remove ${def.label}">×</button>
+      </div>
+      <div class="sd-seg-controls">
+        <button type="button" class="sd-w-btn sd-dec" aria-label="Narrow ${def.label}">−</button>
+        <span class="sd-seg-w">${seg.w.toFixed(1)}m</span>
+        <button type="button" class="sd-w-btn sd-inc" aria-label="Widen ${def.label}">+</button>
+      </div>
+    `;
+    card.querySelector('.sd-seg-del').addEventListener('click', () => {
+      if (sdState.segments.length <= 2) return;
+      sdState.previewBefore = false;
+      sdState.activePreset = '';
+      sdState.segments.splice(idx, 1);
+      renderStreetDesigner();
+    });
+    card.querySelector('.sd-dec').addEventListener('click', () => {
+      sdState.previewBefore = false;
+      sdState.activePreset = '';
+      seg.w = Math.max(def.minW, +(seg.w - 0.5).toFixed(2));
+      renderStreetDesigner();
+    });
+    card.querySelector('.sd-inc').addEventListener('click', () => {
+      sdState.previewBefore = false;
+      sdState.activePreset = '';
+      seg.w = Math.min(def.maxW, +(seg.w + 0.5).toFixed(2));
+      renderStreetDesigner();
+    });
+    els.sdSegments.appendChild(card);
+  });
+
+  // 5. Add Module Palette
+  els.sdPalette.innerHTML = '';
+  for (const key of ['footpath', 'bioswale', 'cycle', 'brt', 'car', 'parking']) {
+    const def = SEGMENT_TYPES[key];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'sd-add-btn';
+    btn.textContent = `+ ${def.icon} ${def.label}`;
+    btn.addEventListener('click', () => {
+      sdState.previewBefore = false;
+      sdState.activePreset = '';
+      sdState.segments.push({ type: key, w: def.defaultW });
+      renderStreetDesigner();
+    });
+    els.sdPalette.appendChild(btn);
+  }
+
+  // 6. Apply Button
+  const alreadyUpgraded = state.upgradedCorridors.has(c.id);
+  const cost = alreadyUpgraded ? 0 : designStats.cost;
+  const canAfford = state.budget >= cost;
+  els.sdApplyBtn.disabled = designStats.overLimit || !canAfford;
+  if (designStats.overLimit) {
+    els.sdApplyBtn.textContent = `Trim Width to ≤ ${row}m`;
+  } else if (!canAfford) {
+    els.sdApplyBtn.textContent = `Need ₹${cost} Cr (Hit ▶ Play)`;
+  } else if (alreadyUpgraded) {
+    els.sdApplyBtn.textContent = `✓ Update Redesign on Map · Free`;
+  } else {
+    els.sdApplyBtn.textContent = `✓ Build Redesign on Map · ₹${cost} Cr`;
+  }
+}
+
+// Native <dialog closedby="any"> fallback for browsers without closedBy (Safari)
+if (els.sdDialog && !('closedBy' in HTMLDialogElement.prototype)) {
+  const outside = (e, dialog) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  els.sdDialog.addEventListener('pointerdown', (e) => {
+    pressedOutside = outside(e, els.sdDialog);
+  });
+  els.sdDialog.addEventListener('pointerup', (e) => {
+    if (pressedOutside && outside(e, els.sdDialog)) els.sdDialog.close();
+  });
+}
+
+els.sdCorridorSelect?.addEventListener('change', () => {
+  const found = state.city.corridors.find((c) => c.id === els.sdCorridorSelect.value);
+  if (found) loadCorridorIntoDesigner(found);
+});
+
+els.sdModeBefore?.addEventListener('click', () => {
+  sdState.previewBefore = true;
+  renderStreetDesigner();
+});
+
+els.sdModeAfter?.addEventListener('click', () => {
+  sdState.previewBefore = false;
+  renderStreetDesigner();
+});
+
+els.sdBuryWires?.addEventListener('change', () => {
+  sdState.previewBefore = false;
+  sdState.activePreset = '';
+  sdState.buryWires = els.sdBuryWires.checked;
+  renderStreetDesigner();
+});
+
+els.sdApplyBtn?.addEventListener('click', () => {
+  const c = sdState.corridor;
+  if (!c) return;
+  const evalStats = evaluateStreetDesign(sdState.segments, sdState.rowMeters, sdState.buryWires);
+  if (evalStats.overLimit) return;
+
+  const alreadyUpgraded = state.upgradedCorridors.has(c.id);
+  const cost = alreadyUpgraded ? 0 : evalStats.cost;
+  if (state.budget < cost) return;
+
+  state.budget -= cost;
+  state.upgradedCorridors.add(c.id);
+  state.corridorDesigns.set(c.id, {
+    segments: sdState.segments.map((s) => ({ ...s })),
+    buryWires: sdState.buryWires,
+    evalStats,
+  });
+  if (!alreadyUpgraded) {
+    state.history.push({ type: 'street', id: c.id, cost });
+  }
+  els.sdDialog.close();
+  setBanner(
+    `${c.name} redesigned (${evalStats.grade} Grade · ${evalStats.peoplePerHr.toLocaleString()} ppl/hr · ${evalStats.footpathW}m footpaths)!`,
+    'STREET BUILT'
+  );
+  syncMapData();
+});
 
 function showYearEndAudit() {
   state.playing = false;
@@ -847,6 +1158,7 @@ els.btnUndo.addEventListener('click', () => {
     if (l) l.coords.pop();
   } else if (last.type === 'street') {
     state.upgradedCorridors.delete(last.id);
+    state.corridorDesigns.delete(last.id);
   } else if (last.type === 'park') {
     state.parks.pop();
   } else if (last.type === 'bus') {
@@ -875,6 +1187,10 @@ els.btnTilt.addEventListener('click', () => {
 });
 
 els.btnDemo.addEventListener('click', autoPlanDemo);
+els.btnOpenDesigner?.addEventListener('click', () => {
+  const nextUnbuilt = state.city.corridors.find((c) => !state.upgradedCorridors.has(c.id)) || state.city.corridors[0];
+  openStreetDesigner(nextUnbuilt);
+});
 els.btnReset.addEventListener('click', () => loadCity(state.city));
 
 els.btnKeepPlaying.addEventListener('click', () => els.reportModal.classList.add('hidden'));
@@ -892,7 +1208,7 @@ els.btnCopyScore.addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.repeat) return;
+  if (e.repeat || els.sdDialog?.open) return;
   if (e.key === '1') selectTool('metro');
   if (e.key === '2') selectTool('street');
   if (e.key === '3') selectTool('park');

@@ -16,13 +16,13 @@ export const TOOLS = [
   },
   {
     id: 'street',
-    name: 'Complete Street',
+    name: 'Street Designer',
     icon: '🛣️',
-    cost: 65,
-    unit: 'per corridor',
+    cost: 60,
+    unit: 'custom ROW',
     color: '#10B981',
     shortcut: '2',
-    desc: 'Click any red congested road corridor to bury overhead cables, lay TenderSURE granite footpaths, cycle lanes & EV bus priority.',
+    desc: 'Click any road corridor on the satellite map to open the live Street Cross-Section Designer — replace encroached lanes with footpaths, cycle tracks, EV bus BRT & monsoon drains!',
   },
   {
     id: 'park',

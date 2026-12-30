@@ -89,7 +89,10 @@
           <span><i class="dot dot-metro" id="legend-metro-dot"></i> Metro Line</span>
         </div>
 
-        <button id="btn-reset" class="reset-btn" type="button">Reset City</button>
+        <div class="tele-actions">
+          <button id="btn-open-designer" class="designer-cta-btn" type="button">📐 Design Street Cross-Section</button>
+          <button id="btn-reset" class="reset-btn" type="button">Reset City</button>
+        </div>
       </aside>
 
       <!-- Seasonal Crisis Alert / Live Citizen News Banner -->
@@ -109,6 +112,83 @@
           </div>
         </div>
       </footer>
+
+      <!-- OpenStreet3D-Inspired Street Cross-Section Studio (Native Modal Dialog) -->
+      <dialog id="street-designer-dialog" class="sd-dialog" closedby="any" aria-labelledby="sd-title">
+        <div class="sd-shell">
+          <header class="sd-header">
+            <div class="sd-title-group">
+              <span class="sd-eyebrow">STREET CROSS-SECTION STUDIO · CURB-TO-CURB DESIGNER</span>
+              <div class="sd-title-row">
+                <h1 id="sd-title">Indiranagar 100 Feet Road</h1>
+                <select id="sd-corridor-select" class="sd-corridor-select" aria-label="Choose road corridor"></select>
+              </div>
+            </div>
+            <div class="sd-head-right">
+              <div class="sd-view-toggle" role="group" aria-label="Compare before and after street">
+                <button id="sd-mode-before" type="button" class="sd-toggle-btn">Before (Chaos)</button>
+                <button id="sd-mode-after" type="button" class="sd-toggle-btn active">Your Redesign</button>
+              </div>
+              <form method="dialog">
+                <button type="submit" class="sd-close-btn" aria-label="Close Street Designer">✕</button>
+              </form>
+            </div>
+          </header>
+
+          <!-- Live Architectural SVG Cross-Section Blueprint -->
+          <div id="sd-blueprint" class="sd-blueprint"></div>
+
+          <!-- Live Urban Engineering Telemetry Strip -->
+          <div class="sd-stats-bar">
+            <div class="sd-stat">
+              <span>People Moved / Hr</span>
+              <strong id="sd-people">4,200 → 18,400</strong>
+            </div>
+            <div class="sd-stat">
+              <span>Right-of-Way Used</span>
+              <strong id="sd-width">24.0m / 24.0m</strong>
+            </div>
+            <div class="sd-stat">
+              <span>Walkability</span>
+              <strong id="sd-walk">88 / 100</strong>
+            </div>
+            <div class="sd-stat">
+              <span>Monsoon Drainage</span>
+              <strong id="sd-drain">84 / 100</strong>
+            </div>
+            <div class="sd-stat">
+              <span>Street Grade</span>
+              <strong id="sd-grade" class="good">S+</strong>
+            </div>
+          </div>
+
+          <!-- Presets + Underground Utility Switch -->
+          <div class="sd-toolbar">
+            <div class="sd-presets" id="sd-presets" aria-label="Street design presets"></div>
+            <label class="sd-wire-toggle">
+              <input id="sd-bury-wires" type="checkbox" checked />
+              <span>Bury Overhead Cables &amp; Lay Storm Ducts</span>
+            </label>
+          </div>
+
+          <!-- Editable Lane Segments Strip -->
+          <section class="sd-section" aria-label="Editable street lanes">
+            <div class="sd-section-head">
+              <span>Curb-to-Curb Segments (Left → Right)</span>
+              <span id="sd-width-hint" class="sd-width-hint">Adjust widths or swap encroached edges</span>
+            </div>
+            <div id="sd-segments" class="sd-segments"></div>
+          </section>
+
+          <!-- Add Module Palette + Build Action -->
+          <footer class="sd-footer">
+            <div id="sd-palette" class="sd-palette" aria-label="Add street lane module"></div>
+            <div class="sd-footer-cta">
+              <button id="sd-apply-btn" type="button" class="sd-apply-btn" autofocus>✓ Build Redesign on Map · ₹60 Cr</button>
+            </div>
+          </footer>
+        </div>
+      </dialog>
 
       <!-- End-of-Year Commissioner Report Card Modal -->
       <div id="report-modal" class="report-modal hidden" role="dialog" aria-modal="true" aria-labelledby="report-title">
